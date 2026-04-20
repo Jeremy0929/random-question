@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>隨機抽問系統</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+
+    body {
+      background: radial-gradient(ellipse at top, #1a1a3e, #0a0a1a);
+      color: white;
+      font-family: 'Microsoft JhengHei', 'Apple LiGothic', Arial, sans-serif;
+      height: 100vh;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      overflow: hidden;
+    }
+
+    /* ── 同步狀態 ── */
+    #syncBar {
+      position: fixed; top: 0; left: 0; right: 0;
+      padding: 6px 0; text-align: center;
+      font-size: 0.78rem; letter-spacing: 2px;
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.3s;
+      z-index: 100;
+    }
+    #syncBar.show { opacity: 1; }
+
+    h1 {
+      font-size: 1.7rem; color: #ffd700;
+      text-shadow: 0 0 30px rgba(255,215,0,0.5);
+      letter-spacing: 6px; margin-bottom: 24px;
+    }
+
+    /* ── 機器 ── */
+    .machine {
+      width: 340px; height: 340px; border-radius: 50%;
+      background: radial-gradient(ellipse at 30% 25%, #1e4a6e, #071525);
+      border: 10px solid #3a80c0;
+      box-shadow: 0 0 50px rgba(58,128,192,.35),
+        inset 0 0 60px rgba(0,0,0,.6),
+        inset 0 8px 20px rgba(255,255,255,.04);
+      overflow: hidden; position: relative;
+    }
+
+    /* 反光 */
+    .machine::after {
+      content:''; position:absolute;
+      width:120px; height:55px;
+      background: radial-gradient(ellipse, rgba(255,255,255,.12), transparent 70%);
+      top:22px; left:70px; border-radius:50%; pointer-events:none;
+    }
+
+    @keyframes shake {
+      0%,100%{ transform:rotate(0)scale(1); }
+      15%    { transform:rotate(-4deg)scale(1.02); }
+      35%    { transform:rotate(4deg)scale(1.02); }
+      55%    { transform:rotate(-3deg)scale(1); }
+      75%    { transform:rotate(3deg)scale(1); }
+    }
+    .machine.shaking { animation:shake .28s infinite; }
+
+    /* 空狀態 */
+    #machineEmpty {
+      position:absolute; inset:0; display:none;
+      flex-direction:column; align-items:center; justify-content:center; gap:8px;
+      color:rgba(255,255,255,.3); font-size:.85rem; letter-spacing:2px; text-align:center;
+    }
+    #machineEmpty .ico { font-size:2.2rem; }
+
+    /* ── 球 ── */
+    .ball {
+      position:absolute; border-radius:50%;
+      display:flex; align-items:center; justify-content:center;
+      font-weight:bold; color:white; text-shadow:0 1px 3px rgba(0,0,0,.5);
+      user-select:none; pointer-events:none;
+      box-shadow: inset -4px -5px 12px rgba(0,0,0,.25),
+        inset 3px 3px 8px rgba(255,255,255,.22);
+    }
+
+    /* ── 計數 ── */
+    #counter {
+      margin-top:14px; font-size:.85rem; color:#5aabff; letter-spacing:2px; min-height:1.2em;
+    }
+    #counter .hi { font-size:1.1rem; font-weight:bold; color:#ffd700; }
+
+    /* ── 抽籤按鈕 ── */
+    .draw-btn {
+      margin-top:22px; padding:13px 50px;
+      font-size:1.15rem; font-family:inherit; font-weight:bold;
+      background:linear-gradient(135deg,#ffe44d,#ff9800);
+      border:none; border-radius:50px; cursor:pointer;
+      color:#1a1a2e; letter-spacing:4px;
+      box-shadow:0 6px 28px rgba(255,160,0,.45);
+      transition:all .2s;
+    }
+    .draw-btn:hover:not(:disabled){ transform:translateY(-3px); box-shadow:0 10px 35px rgba(255,160,0,.6); }
+    .draw-btn:disabled{ opacity:.4; cursor:not-allowed; transform:none; }
+
+    /* ── 結果覆蓋層 ── */
+    #overlay {
+      position:fixed; inset:0;
+      background:rgba(0,0,0,.75);
+      display:flex; align-items:center; justify-content:center;
+      z-index:50; opacity:0; pointer-events:none;
+      transition:opacity .3s; backdrop-filter:blur(4px);
+    }
+    #overlay.active{ opacity:1; pointer-events:all; cursor:pointer; }
+
+    #resultBall {
+      width:230px; height:230px; border-radius:50%;
+      display:flex; flex-direction:column;
+      align-items:center; justify-content:center; gap:6px;
+      box-shadow: 0 25px 70px rgba(0,0,0,.55),
+        inset -10px -12px 28px rgba(0,0,0,.22),
+        inset 6px 7px 18px rgba(255,255,255,.28);
+      transform:scale(0)rotate(-180deg);
+      transition:transform .65s cubic-bezier(.34,1.6,.64,1);
+    }
+    #resultBall.show{ transform:scale(1)rotate(0); }
+    #resultBall .lbl { font-size:.72rem; letter-spacing:3px; opacity:.75; }
+    #resultBall .name{
+      font-size:1.85rem; font-weight:bold;
+      text-shadow:0 2px 8px rgba(0,0,0,.35);
+      text-align:center; padding:0 16px; word-break:break-all;
+    }
+    #resultBall .hint{ font-size:.65rem; opacity:.45; letter-spacing:1px; margin-top:4px; }
+
+    /* ── 全部抽完 ── */
+    #allDone {
+      position:fixed; inset:0; background:rgba(0,0,0,.88);
+      display:flex; flex-direction:column;
+      align-items:center; justify-content:center; gap:16px;
+      z-index:60; opacity:0; pointer-events:none;
+      transition:opacity .5s; backdrop-filter:blur(6px);
+    }
+    #allDone.show{ opacity:1; pointer-events:all; }
+    #allDone .ico{ font-size:3rem; }
+    #allDone h2{ font-size:1.5rem; color:#ffd700; letter-spacing:3px; }
+    #allDone p{ color:#888; font-size:.88rem; letter-spacing:1px; }
+    #allDone button{
+      margin-top:8px; padding:12px 36px;
+      background:#3a80c0; border:none; border-radius:50px;
+      color:white; font-size:1rem; font-family:inherit;
+      font-weight:bold; letter-spacing:2px; cursor:pointer;
+      transition:background .2s;
+    }
+    #allDone button:hover{ background:#5aabff; }
+
+    /* ── 未到按鈕 ── */
+    #absentBtn {
+      position:fixed; bottom:32px; right:32px;
+      padding:13px 26px;
+      background:linear-gradient(135deg,#e63946,#b01020);
+      border:none; border-radius:14px;
+      color:white; font-size:1rem; font-family:inherit;
+      font-weight:bold; letter-spacing:3px; cursor:pointer;
+      box-shadow:0 5px 22px rgba(220,50,50,.45);
+      transform:translateY(120px); opacity:0;
+      transition:transform .4s cubic-bezier(.34,1.4,.64,1), opacity .3s;
+    }
+    #absentBtn.visible{ transform:translateY(0); opacity:1; }
+    #absentBtn:hover{ filter:brightness(1.15); transform:translateY(-2px); }
+    #absentBtn.visible:hover{ transform:translateY(-2px); }
+
+    /* ── 設定按鈕 ── */
+    #settingsBtn {
+      position:fixed; top:20px; right:20px;
+      background:rgba(90,171,255,.12);
+      border:1px solid rgba(90,171,255,.25);
+      border-radius:8px; padding:8px 18px;
+      color:#5aabff; cursor:pointer; font-size:.85rem;
+      font-family:inherit; letter-spacing:1px; transition:background .2s;
+    }
+    #settingsBtn:hover{ background:rgba(90,171,255,.22); }
+
+    /* ── 側邊面板 ── */
+    #panel {
+      position:fixed; top:0; right:-410px;
+      width:390px; height:100vh;
+      background:#0c1d30;
+      border-left:1px solid rgba(90,171,255,.18);
+      padding:28px 24px; z-index:200;
+      transition:right .35s ease; overflow-y:auto;
+    }
+    #panel.open{ right:0; box-shadow:-10px 0 40px rgba(0,0,0,.5); }
+
+    .ph { display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; }
+    .ph h3{ color:#ffd700; font-size:1rem; letter-spacing:3px; }
+    .xbtn{ background:none; border:none; color:#5aabff; font-size:1.3rem; cursor:pointer; }
+
+    #panel label{
+      display:block; font-size:.78rem; color:#7ab4d4;
+      letter-spacing:1px; margin-bottom:6px; margin-top:18px;
+    }
+    #panel textarea,
+    #panel input[type="text"]{
+      width:100%;
+      background:rgba(255,255,255,.06);
+      border:1px solid rgba(90,171,255,.2);
+      border-radius:8px; color:white;
+      padding:10px 12px; font-size:.88rem; font-family:inherit;
+      outline:none; transition:border-color .2s;
+    }
+    #panel textarea{ height:160px; resize:vertical; }
+    #panel textarea:focus, #panel input:focus{ border-color:#5aabff; }
+
+    .pbtn{
+      margin-top:10px; width:100%; padding:11px;
+      border:none; border-radius:8px;
+      font-family:inherit; font-size:.9rem; cursor:pointer;
+      letter-spacing:2px; font-weight:bold; transition:all .2s;
+    }
+    .pbtn.blue{ background:#3a80c0; color:white; }
+    .pbtn.blue:hover{ background:#5aabff; }
+    .pbtn.red{ background:rgba(230,57,70,.12); color:#e63946; border:1px solid rgba(230,57,70,.3); margin-top:8px; }
+    .pbtn.red:hover{ background:rgba(230,57,70,.22); }
+
+    hr.div{ border:none; border-top:1px solid rgba(90,171,255,.1); margin:22px 0; }
+
+    /* script box */
+    .sbox{
+      padding:14px;
+      background:rgba(255,215,0,.04);
+      border:1px solid rgba(255,215,0,.14);
+      border-radius:10px; font-size:.75rem;
+      color:#c8a800; line-height:1.75;
+    }
+    .sbox strong{ color:#ffd700; }
+    .sbox pre{
+      margin-top:10px; padding:10px;
+      background:rgba(0,0,0,.4); border-radius:6px;
+      font-size:.67rem; color:#7ef7a0;
+      overflow-x:auto; white-space:pre-wrap; word-break:break-all;
+      font-family:'Courier New',monospace;
+    }
+
+    /* ── Toast ── */
+    .toast{
+      position:fixed; bottom:90px; left:50%; transform:translateX(-50%);
+      padding:10px 26px; border-radius:50px;
+      font-size:.88rem; font-weight:bold; letter-spacing:1px;
+      z-index:999; pointer-events:none; opacity:0; transition:opacity .35s;
+    }
+
+    /* ── 彩帶 ── */
+    .rib{ position:fixed; border-radius:2px; pointer-events:none; z-index:60; }
+  </style>
+</head>
+<body>
+
+<!-- 同步狀態列 -->
+<div id="syncBar"></div>
+
+<h1>隨機抽問</h1>
+
+<div class="machine" id="machine">
+  <div id="machineEmpty">
+    <div class="ico">🎱</div>
+    <div>請至設定輸入學生名單</div>
+  </div>
+</div>
+
+<div id="counter"></div>
+<button class="draw-btn" id="drawBtn" onclick="startDraw()">開 始 抽 籤</button>
+
+<!-- 結果覆蓋層 -->
+<div id="overlay" onclick="closeResult()">
+  <div id="resultBall">
+    <div class="lbl">恭 喜 獲 選</div>
+    <div class="name" id="resultName">—</div>
+    <div class="hint">點擊任意處關閉</div>
+  </div>
+</div>
+
+<!-- 全部抽完 -->
+<div id="allDone">
+  <div class="ico">🎉</div>
+  <h2>所有學生已抽完</h2>
+  <p>本輪結束，可點下方重置再次抽籤</p>
+  <button onclick="resetDraw()">重 置 抽 籤</button>
+</div>
+
+<!-- 未到按鈕 -->
+<button id="absentBtn" onclick="recordAbsent()">⚠ 未 到</button>
+
+<!-- 設定按鈕 -->
+<button id="settingsBtn" onclick="openPanel()">⚙ 設 定</button>
+
+<!-- 設定面板 -->
+<div id="panel">
+  <div class="ph">
+    <h3>系 統 設 定</h3>
+    <button class="xbtn" onclick="closePanel()">✕</button>
+  </div>
+
+  <label>Google Apps Script 網址</label>
+  <input type="text" id="urlInput" placeholder="https://script.google.com/macros/s/..." />
+  <button class="pbtn blue" onclick="saveUrl()">儲 存 網 址 並 同 步</button>
+
+  <hr class="div">
+
+  <label>學生名單（每行一個姓名）</label>
+  <textarea id="studentInput" placeholder="王小明&#10;李小花&#10;張大雄"></textarea>
+  <button class="pbtn blue" onclick="pushStudentList()">上 傳 名 單 至 試 算 表</button>
+  <button class="pbtn red"  onclick="confirmReset()">重 置 所 有 抽 籤 紀 錄</button>
+
+  <hr class="div">
+
+  <div class="sbox">
+    <strong>Apps Script 部署步驟</strong><br><br>
+    1. 建立 Google 試算表，複製試算表 ID<br>
+    &nbsp;&nbsp;&nbsp;（網址中 /d/ 與 /edit 之間的字串）<br>
+    2. 擴充功能 → Apps Script<br>
+    3. 貼上下方程式碼，將 YOUR_SPREADSHEET_ID 替換<br>
+    4. 部署 → 新增部署 → 網頁應用程式<br>
+    &nbsp;&nbsp;&nbsp;執行身份：我 ／ 存取：所有人<br>
+    5. 複製部署網址，填入上方欄位<br>
+    <pre id="codeBlock"></pre>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════
+//  常數
+// ═══════════════════════════════════════════
+const COLORS = [
+  ['#ff7675','#c0392b'], ['#74b9ff','#0984e3'], ['#55efc4','#00b894'],
+  ['#ffeaa7','#d4a300'], ['#fd79a8','#9b0a4a'], ['#a29bfe','#6c5ce7'],
+  ['#00cec9','#00787a'], ['#e17055','#b03010'], ['#81ecec','#1a8a8a'],
+  ['#b2bec3','#636e72'],
+];
+const MCX = 160, MCY = 160, MR = 150; // 機器中心與壁面半徑
+const MAX_BALLS = 16;
+
+const APPS_SCRIPT = `const SHEET_ID = 'YOUR_SPREADSHEET_ID';
+
+function doGet() {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const all    = getAll(ss);
+  const drawn  = getDrawn(ss);
+  const remain = all.filter(s => !drawn.has(s));
+  return j({ students: remain, total: all.length, drawn: drawn.size });
+}
+
+function doPost(e) {
+  const d  = JSON.parse(e.postData.contents);
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  if (d.action === 'saveList') return saveList(ss, d.students);
+  if (d.action === 'drawn')    return record(ss, d.ts, d.student, '已到');
+  if (d.action === 'absent')   return setAbsent(ss, d.student, d.ts);
+  if (d.action === 'reset')    return resetRec(ss);
+  return j({ ok: false, err: 'unknown' });
+}
+
+function getAll(ss) {
+  const sh = ss.getSheetByName('名單');
+  if (!sh || sh.getLastRow() === 0) return [];
+  return sh.getRange(1,1,sh.getLastRow(),1).getValues()
+    .flat().map(s => String(s).trim()).filter(Boolean);
+}
+
+function getDrawn(ss) {
+  const sh  = ss.getSheetByName('紀錄');
+  const set = new Set();
+  if (!sh || sh.getLastRow() <= 1) return set;
+  sh.getRange(2,2,sh.getLastRow()-1,1).getValues()
+    .flat().forEach(s => { if (s) set.add(String(s).trim()); });
+  return set;
+}
+
+function saveList(ss, students) {
+  let sh = ss.getSheetByName('名單') || ss.insertSheet('名單');
+  sh.clearContents();
+  if (students.length)
+    sh.getRange(1,1,students.length,1).setValues(students.map(s => [s]));
+  resetRec(ss);
+  return j({ ok: true, saved: students.length });
+}
+
+function record(ss, ts, student, status) {
+  ensureRec(ss).appendRow([ts, student, status]);
+  return j({ ok: true });
+}
+
+function setAbsent(ss, student, ts) {
+  const sh   = ensureRec(ss);
+  const last = sh.getLastRow();
+  if (last > 1) {
+    const col = sh.getRange(2,2,last-1,1).getValues().flat();
+    for (let i = col.length-1; i >= 0; i--) {
+      if (String(col[i]).trim() === student) {
+        sh.getRange(i+2, 3).setValue('未到');
+        return j({ ok: true, updated: true });
+      }
+    }
+  }
+  sh.appendRow([ts, student, '未到']);
+  return j({ ok: true, appended: true });
+}
+
+function resetRec(ss) {
+  let sh = ss.getSheetByName('紀錄');
+  if (sh) sh.clearContents();
+  else sh = ss.insertSheet('紀錄');
+  sh.appendRow(['時間','學生姓名','狀態']);
+  sh.getRange(1,1,1,3).setFontWeight('bold');
+  return j({ ok: true });
+}
+
+function ensureRec(ss) {
+  let sh = ss.getSheetByName('紀錄');
+  if (!sh) {
+    sh = ss.insertSheet('紀錄');
+    sh.appendRow(['時間','學生姓名','狀態']);
+    sh.getRange(1,1,1,3).setFontWeight('bold');
+  }
+  return sh;
+}
+
+function j(d) {
+  return ContentService.createTextOutput(JSON.stringify(d))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+// ═══════════════════════════════════════════
+//  狀態
+// ═══════════════════════════════════════════
+let students      = [];   // 剩餘未抽學生
+let totalCount    = 0;
+let currentPicked = null;
+let isDrawing     = false;
+let scriptUrl     = '';
+let balls         = [];
+let animId        = null;
+
+// ═══════════════════════════════════════════
+//  初始化
+// ═══════════════════════════════════════════
+window.addEventListener('load', async () => {
+  document.getElementById('codeBlock').textContent = APPS_SCRIPT;
+
+  scriptUrl = localStorage.getItem('rq_url') || '';
+  document.getElementById('urlInput').value    = scriptUrl;
+  document.getElementById('studentInput').value = localStorage.getItem('rq_list') || '';
+
+  if (scriptUrl) {
+    await syncFromSheets();
+  } else {
+    updateCounter();
+    showEmpty('請至設定輸入學生名單');
+  }
+});
+
+// ═══════════════════════════════════════════
+//  Google Sheets 通訊
+// ═══════════════════════════════════════════
+async function syncFromSheets() {
+  if (!scriptUrl) return;
+  setSync('同步中…', '#ffd700');
+  try {
+    const r = await fetch(scriptUrl + '?t=' + Date.now(), { redirect: 'follow' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d  = await r.json();
+    students   = d.students || [];
+    totalCount = d.total    || students.length;
+    setSync('已同步 ✓', '#27ae60');
+    setTimeout(clearSync, 2500);
+  } catch (err) {
+    console.error(err);
+    students   = [];
+    totalCount = 0;
+    setSync('同步失敗，請確認網址與部署設定', '#e63946');
+    setTimeout(clearSync, 4000);
+  }
+  updateCounter();
+  spawnBalls();
+}
+
+// POST 為 fire-and-forget（no-cors），無法讀回應
+function post(data) {
+  if (!scriptUrl) return;
+  fetch(scriptUrl, {
+    method:'POST', mode:'no-cors',
+    headers:{ 'Content-Type':'application/json' },
+    body: JSON.stringify(data),
+  }).catch(e => console.error('POST failed:', e));
+}
+
+// ═══════════════════════════════════════════
+//  球體物理
+// ═══════════════════════════════════════════
+function spawnBalls() {
+  if (animId) cancelAnimationFrame(animId);
+  document.getElementById('machine').querySelectorAll('.ball').forEach(b => b.remove());
+  balls = [];
+
+  if (students.length === 0) {
+    showEmpty(totalCount > 0 ? '所有學生已抽完' : '請至設定輸入學生名單');
+    return;
+  }
+  document.getElementById('machineEmpty').style.display = 'none';
+
+  students.slice(0, MAX_BALLS).forEach((name, i) => spawnOneBall(name, i));
+  runPhysics();
+}
+
+function spawnOneBall(name, colorIdx) {
+  const r   = 22 + (colorIdx % 3) * 6;
+  const ang = Math.random() * Math.PI * 2;
+  const d   = 30 + Math.random() * 80;
+  const x   = MCX + Math.cos(ang) * d;
+  const y   = MCY + Math.sin(ang) * d;
+  const spd = 0.85 + Math.random() * 0.9;
+  const dir = Math.random() * Math.PI * 2;
+  const [c1, c2] = COLORS[colorIdx % COLORS.length];
+
+  const el = document.createElement('div');
+  el.className = 'ball';
+  el.dataset.name = name;
+  el.style.cssText = `
+    width:${r*2}px; height:${r*2}px;
+    left:${x-r}px; top:${y-r}px;
+    background:radial-gradient(circle at 38% 32%,${c1},${c2});
+    font-size:${r > 30 ? 10 : 8}px;
+  `;
+  el.textContent = name;
+  document.getElementById('machine').appendChild(el);
+  balls.push({ el, x, y, r, vx: Math.cos(dir)*spd, vy: Math.sin(dir)*spd });
+}
+
+function runPhysics() {
+  const step = () => {
+    const mult = isDrawing ? 5 : 1;
+    balls.forEach(b => {
+      b.x += b.vx * mult;
+      b.y += b.vy * mult;
+      const dx = b.x - MCX, dy = b.y - MCY;
+      const dist = Math.hypot(dx, dy);
+      const wall = MR - b.r;
+      if (dist > wall) {
+        const nx = dx/dist, ny = dy/dist;
+        const dot = b.vx*nx + b.vy*ny;
+        b.vx -= 2*dot*nx; b.vy -= 2*dot*ny;
+        b.x = MCX + nx*wall; b.y = MCY + ny*wall;
+      }
+      b.el.style.left = (b.x-b.r) + 'px';
+      b.el.style.top  = (b.y-b.r) + 'px';
+    });
+    animId = requestAnimationFrame(step);
+  };
+  animId = requestAnimationFrame(step);
+}
+
+// ═══════════════════════════════════════════
+//  抽籤
+// ═══════════════════════════════════════════
+function startDraw() {
+  if (isDrawing || students.length === 0) return;
+  isDrawing = true;
+  currentPicked = null;
+
+  document.getElementById('drawBtn').disabled = true;
+  document.getElementById('absentBtn').classList.remove('visible');
+  document.getElementById('machine').classList.add('shaking');
+
+  setTimeout(() => {
+    const idx  = Math.floor(Math.random() * students.length);
+    const name = students.splice(idx, 1)[0]; // 從陣列移除
+    currentPicked = name;
+
+    // 寫入試算表（已到）
+    post({ action:'drawn', student:name, ts: getTs() });
+
+    // 球飛出動畫
+    animateBallOut(name);
+
+    document.getElementById('machine').classList.remove('shaking');
+    updateCounter();
+    showResult(name);
+    launchRibbons();
+
+    isDrawing = false;
+    document.getElementById('drawBtn').disabled = students.length === 0;
+    document.getElementById('absentBtn').classList.add('visible');
+
+    if (students.length === 0) {
+      setTimeout(() => {
+        closeResult();
+        document.getElementById('allDone').classList.add('show');
+      }, 3500);
+    }
+  }, 2400);
+}
+
+function animateBallOut(name) {
+  const ball = balls.find(b => b.el.dataset.name === name);
+  if (!ball) return;
+
+  ball.el.style.transition = 'all .4s ease-out';
+  ball.el.style.opacity    = '0';
+  ball.el.style.transform  = 'scale(3)';
+
+  setTimeout(() => {
+    ball.el.remove();
+    balls = balls.filter(b => b !== ball);
+
+    // 若還有學生未顯示於機器，補入一顆
+    if (students.length > 0) {
+      const shown = new Set(balls.map(b => b.el.dataset.name));
+      const next  = students.find(s => !shown.has(s));
+      if (next) spawnOneBall(next, balls.length);
+    } else {
+      showEmpty('所有學生已抽完');
+    }
+  }, 420);
+}
+
+// ═══════════════════════════════════════════
+//  結果球
+// ═══════════════════════════════════════════
+function nameColor(name) {
+  let h = 0;
+  for (const c of name) h = ((h << 5) - h + c.charCodeAt(0)) | 0;
+  return COLORS[Math.abs(h) % COLORS.length];
+}
+
+function showResult(name) {
+  const [c1, c2] = nameColor(name);
+  const ball = document.getElementById('resultBall');
+  ball.style.background = `radial-gradient(circle at 38% 32%,${c1},${c2})`;
+  ball.style.boxShadow  =
+    `0 25px 70px rgba(0,0,0,.55),inset -10px -12px 28px rgba(0,0,0,.22),` +
+    `inset 6px 7px 18px rgba(255,255,255,.28),0 0 50px ${c1}66`;
+  document.getElementById('resultName').textContent = name;
+  document.getElementById('overlay').classList.add('active');
+  requestAnimationFrame(() => ball.classList.add('show'));
+}
+
+function closeResult() {
+  document.getElementById('resultBall').classList.remove('show');
+  setTimeout(() => document.getElementById('overlay').classList.remove('active'), 350);
+}
+
+// ═══════════════════════════════════════════
+//  未到
+// ═══════════════════════════════════════════
+function recordAbsent() {
+  if (!currentPicked) return;
+  const name = currentPicked;
+  post({ action:'absent', student:name, ts: getTs() });
+  document.getElementById('absentBtn').classList.remove('visible');
+  currentPicked = null;
+  showToast(`已標記：${name} 未到`, '#e63946');
+}
+
+// ═══════════════════════════════════════════
+//  設定面板
+// ═══════════════════════════════════════════
+function openPanel()  { document.getElementById('panel').classList.add('open'); }
+function closePanel() { document.getElementById('panel').classList.remove('open'); }
+
+async function saveUrl() {
+  scriptUrl = document.getElementById('urlInput').value.trim();
+  localStorage.setItem('rq_url', scriptUrl);
+  closePanel();
+  if (scriptUrl) await syncFromSheets();
+  else showToast('已清除網址', '#e67e22');
+}
+
+function pushStudentList() {
+  const text = document.getElementById('studentInput').value;
+  const list = text.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!list.length) { showToast('名單不能為空', '#e63946'); return; }
+  if (!scriptUrl)   { showToast('請先填入並儲存 Apps Script 網址', '#e67e22'); return; }
+
+  localStorage.setItem('rq_list', text);
+  setSync('上傳名單中…', '#ffd700');
+  post({ action:'saveList', students:list });
+
+  // 等 Apps Script 處理後再同步
+  setTimeout(async () => {
+    await syncFromSheets();
+    closePanel();
+  }, 2000);
+}
+
+function confirmReset() {
+  if (!confirm('確定重置所有抽籤紀錄？所有學生將重回球池。')) return;
+  resetDraw();
+}
+
+async function resetDraw() {
+  document.getElementById('allDone').classList.remove('show');
+  if (scriptUrl) {
+    post({ action:'reset' });
+    setTimeout(syncFromSheets, 1000);
+  }
+  closePanel();
+}
+
+// ═══════════════════════════════════════════
+//  UI 工具
+// ═══════════════════════════════════════════
+function updateCounter() {
+  const el    = document.getElementById('counter');
+  const drawBtn = document.getElementById('drawBtn');
+  if (totalCount === 0) { el.innerHTML = ''; drawBtn.disabled = true; return; }
+  const drawn = totalCount - students.length;
+  el.innerHTML =
+    `剩餘 <span class="hi">${students.length}</span> 人 ／ 共 ${totalCount} 人（已抽 ${drawn} 人）`;
+  drawBtn.disabled = students.length === 0;
+}
+
+function showEmpty(msg) {
+  const el = document.getElementById('machineEmpty');
+  el.querySelector('div:last-child').textContent = msg;
+  el.style.display = 'flex';
+}
+
+function setSync(msg, color) {
+  const el = document.getElementById('syncBar');
+  el.textContent = msg;
+  el.style.cssText = `background:${color}22;color:${color};border-bottom:1px solid ${color}44;`;
+  el.classList.add('show');
+}
+function clearSync() { document.getElementById('syncBar').classList.remove('show'); }
+
+function showToast(msg, bg = '#27ae60') {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  t.style.cssText = `background:${bg};color:white;`;
+  document.body.appendChild(t);
+  requestAnimationFrame(() => {
+    t.style.opacity = '1';
+    setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 400); }, 2800);
+  });
+}
+
+function launchRibbons() {
+  const pal = ['#ffd700','#ff6b6b','#74b9ff','#55efc4','#fd79a8','#a29bfe','#ffeaa7'];
+  for (let i = 0; i < 70; i++) {
+    setTimeout(() => {
+      const el = document.createElement('div');
+      el.className = 'rib';
+      const s = 6 + Math.random() * 10;
+      el.style.cssText = `
+        left:${Math.random()*100}vw; top:-20px;
+        width:${s}px; height:${s*1.6}px;
+        background:${pal[Math.floor(Math.random()*pal.length)]};
+        border-radius:${Math.random()>.5?'50%':'2px'};
+        transform:rotate(${Math.random()*360}deg); opacity:1;
+        transition:
+          top ${1.2+Math.random()*1.8}s cubic-bezier(.25,.46,.45,.94),
+          transform ${1.2+Math.random()*1.8}s ease-in,
+          opacity .5s ease ${1.5+Math.random()*.8}s;
+      `;
+      document.body.appendChild(el);
+      requestAnimationFrame(() => {
+        el.style.top = `${75+Math.random()*25}vh`;
+        el.style.transform = `rotate(${Math.random()*720-360}deg) translateX(${(Math.random()-.5)*250}px)`;
+        setTimeout(() => { el.style.opacity='0'; setTimeout(()=>el.remove(),600); }, 1600);
+      });
+    }, i * 28);
+  }
+}
+
+function getTs() {
+  return new Date().toLocaleString('zh-TW', {
+    year:'numeric', month:'2-digit', day:'2-digit',
+    hour:'2-digit', minute:'2-digit', second:'2-digit',
+  });
+}
+</script>
+</body>
+</html>
